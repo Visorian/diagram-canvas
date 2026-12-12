@@ -51,9 +51,9 @@ for (const { id, points, label } of edges) {
   a callout, clear of nodes, group headers, arrowheads, other labels and every other line. When a
   label finds no place, it calls `layout` again with `extra` room: the nearest column gap widens
   until the label fits across it, else the route's channel grows, up to three times; only then may
-  a label go below its route. This moves nodes, so use it for read-only views; an editor where
-  edits should move nothing lays out with `autoLayout` alone. Layouts without channels, like
-  layered flows, don't grow, and sequences keep their labels above their steps. Returns the
+  a label go below its route. Use `autoLayout` alone when editing a grid so label changes leave
+  nodes in place. Layered flows have no channels, so the editor can use `scene` to separate
+  parallel labels without moving nodes. Sequences keep their labels above their steps. Returns the
   `layout` it ended with and the `edges` whose ends are drawn, each with `points` and an optional
   `label: { text, at, width, routeY }`.
 - `SceneOptions`: `labelWidth(text)` for the width of a label's box, `labelLimit` (28) for the

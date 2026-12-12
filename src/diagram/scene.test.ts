@@ -156,6 +156,12 @@ test('labels clear nodes, headers, arrowheads, lines and each other in dense dia
   )
   const five = ['n0: N0', 'n1: N1', 'n2: N2', 'n3: N3', 'n4: N4']
   for (const edges of [
+    [
+      'n3 -> n0: read on demand',
+      'n2 -> n3: plan',
+      'n3 -> n2: plan',
+      'n2 -> n0: rollback release changes',
+    ],
     ['n4 -> n3: publishes events', 'n1 -> n3: supplies image inventory', 'n3 -> n4: writes it'],
     [
       'n3 -> n0: supplies image inventory',
@@ -240,4 +246,40 @@ test('a legend lists only the marks a view draws', () => {
     'added',
     'changed',
   ])
+})
+
+test('parallel steps and a return between neighboring layers stay distinct and clear of nodes', () => {
+  const drawn = grid(parseDiagram('a -> b: read\na -> b: write\nb -> a: reply\n'))
+  const [read, write, reply] = drawn.edges
+  assert.notDeepEqual(read!.points, write!.points)
+  for (const [x, y] of Object.values(drawn.layout.positions)) {
+    const interior = { x: x + 1, y: y + 1, width: nodeSize.width - 2, height: nodeSize.height - 2 }
+    assert.ok(segmentsOf(reply!.points).every((line) => !overlaps(line, interior)))
+  }
+  assertLegible(drawn)
+  assertLegible(grid(parseDiagram('a -> c\na -> b: read\na -> b: write\n')))
+  assertLegible(grid(parseDiagram('a -> b\nb -> a: reply\nb -> a: answer\n')))
+  assertLegible(grid(parseDiagram('a -> b: one\na -> b: two\na -> b: three\na -> b: four\n')))
+})
+
+test('two loops at one node have separate turns and labels', () => {
+  for (const prefix of ['', '# layout: architecture\n']) {
+    const drawn = grid(parseDiagram(`${prefix}a -> a: retry\na -> a: poll\n`))
+    assert.notDeepEqual(drawn.edges[0]!.points, drawn.edges[1]!.points)
+    assertLegible(drawn)
+  }
+})
+
+test('a fixed grid that cannot grant extra width still finishes placing labels', () => {
+  const diagram = architecture(
+    ['n0: N0', 'n1: N1', 'n2: N2', 'n3: N3', 'n4: N4'],
+    labeled('supplies image inventory', 'derives rollback release'),
+  )
+  const fixed = architectureGrid(diagram)
+  let attempts = 0
+  const drawn = scene(diagram, () => {
+    assert.ok(++attempts < 10, 'the grid cannot widen')
+    return fixed
+  })
+  assert.ok(drawn.edges.every((edge) => edge.label))
 })

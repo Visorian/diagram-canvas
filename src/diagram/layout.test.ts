@@ -393,3 +393,10 @@ test('parallel edges run apart', () => {
     assert.ok(!shared, `${layout || 'flow'}: parallel edges share no stretch`)
   }
 })
+
+test('crowded parallel ports stay distinct and on their node', () => {
+  const source = `# layout: architecture\na: A\nb: B\n${'a -> b\n'.repeat(32)}`
+  const routes = Object.values(assertClearConnections(source))
+  assert.equal(new Set(routes.map(({ points }) => points[0]![1])).size, 32)
+  assert.equal(new Set(routes.map(({ points }) => points.at(-1)![1])).size, 32)
+})

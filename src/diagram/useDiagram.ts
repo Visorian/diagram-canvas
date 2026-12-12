@@ -45,7 +45,8 @@ function showInUrl(name: string) {
 function useStore() {
   const names = ref<string[]>([])
   const files = shallowRef<DiagramFiles>()
-  const diagram = computed(() => parseDiagram(files.value?.source ?? ''))
+  const source = computed(() => files.value?.source ?? '')
+  const diagram = computed(() => parseDiagram(source.value))
   const layout = computed(() => files.value?.layout ?? {})
   return { names, files, diagram, layout }
 }

@@ -37,18 +37,26 @@ export function compare(
         changes.set(key(item), 'changed')
       }
     }
-    // In the current order, and what only the base has right after what comes before it there, so
-    // it shows up where it is in the base.
-    const merged = [...currentItems]
-    for (const [index, item] of baseItems.entries()) {
-      if (currentKeys.has(key(item))) {
-        continue
+    // Keep each run of removed items after its preceding survivor, even when survivors moved.
+    const removed = new Map<string | undefined, T[]>()
+    let previous: string | undefined
+    for (const item of baseItems) {
+      const id = key(item)
+      if (currentKeys.has(id)) {
+        previous = id
+      } else {
+        changes.set(id, 'removed')
+        const run = removed.get(previous) ?? []
+        run.push(item)
+        removed.set(previous, run)
       }
-      changes.set(key(item), 'removed')
-      const previous = baseItems[index - 1]
-      const at =
-        previous === undefined ? 0 : merged.findIndex((other) => key(other) === key(previous)) + 1
-      merged.splice(at, 0, item)
+    }
+    const merged = removed.get(undefined) ?? []
+    for (const item of currentItems) {
+      merged.push(item)
+      for (const other of removed.get(key(item)) ?? []) {
+        merged.push(other)
+      }
     }
     return merged
   }
