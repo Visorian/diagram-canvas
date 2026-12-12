@@ -121,13 +121,15 @@ function table(
   const ending = (axis: 'columns' | 'rows', gap: number) =>
     spans.filter((span) => span[axis][1] === gap - 1)
   const stacked = (borders: Span[], axis: 'columns' | 'rows', count: number) =>
-    Math.max(
-      0,
-      ...Array.from(
-        { length: count },
-        (_, index) => borders.filter((span) => covers(span[across(axis)], index)).length,
-      ),
-    )
+    borders.length < 2
+      ? borders.length
+      : Math.max(
+          0,
+          ...Array.from(
+            { length: count },
+            (_, index) => borders.filter((span) => covers(span[across(axis)], index)).length,
+          ),
+        )
   // Of the borders in one gap, the outermost is furthest from the cells: one further than the
   // deepest of the boxes it holds.
   const depth = (span: Span, borders: Span[]): number =>
@@ -240,9 +242,30 @@ interface Cell {
 const positionsOf = (cells: Map<string, Cell>) =>
   Object.fromEntries([...cells].map(([id, { box }]): [string, Position] => [id, [box.x, box.y]]))
 
-// Whether a node of `group` belongs to `outer`, directly or through a group inside it.
-const inGroup = (groups: DiagramGroup[], group: string | undefined, outer: DiagramGroup) =>
-  group === outer.id || groups.some(({ id, parent }) => id === group && parent === outer.id)
+// A flow or sequence group covers all rows, from its first column to its last. A column
+// belongs to its own group and, when nested, to that group's parent.
+function columnSpans(
+  groups: DiagramGroup[],
+  columns: (string | undefined)[],
+  rowCount: number,
+): Span[] {
+  const parentOf = new Map(groups.map(({ id, parent }) => [id, parent]))
+  const ranges = new Map<string, [number, number]>()
+  for (const [column, group] of columns.entries()) {
+    if (group === undefined) {
+      continue
+    }
+    for (const id of [group, parentOf.get(group)]) {
+      if (id !== undefined) {
+        ranges.set(id, [ranges.get(id)?.[0] ?? column, column])
+      }
+    }
+  }
+  return groups.flatMap(({ id, parent }): Span[] => {
+    const range = ranges.get(id)
+    return range ? [{ id, parent, columns: range, rows: [0, rowCount - 1] }] : []
+  })
+}
 
 // In a cycle, a depth-first walk along the edges, from the nodes in file order, finds the back
 // edges: those to a node still on the walk's path. Without them no cycle is left.
@@ -310,20 +333,13 @@ export function flowGrid(diagram: Diagram, extra: Extra = {}): AutoLayout {
     }
     return layer
   }
-  // Only layers that some node is in become rows.
-  const usedLayers = [...new Set(diagram.nodes.map((node) => layerOf(node.id)))].toSorted(
-    (a, b) => a - b,
+  // Every longest path visits all preceding layers, so its layer is the first row a node can use.
+  const byGroup = Map.groupBy(
+    diagram.nodes.map(({ id, group }, index) => ({ id, group, index, layer: layerOf(id) })),
+    (node) => node.group,
   )
-  const rowOfLayer = (layer: number) => usedLayers.indexOf(layer)
-
-  // An outer group's column holds its own nodes.
   const columns = [undefined, ...diagram.groups.map((group) => group.id)]
-    .map((id) => ({
-      id,
-      members: diagram.nodes.flatMap((node, index) =>
-        node.group === id ? [{ id: node.id, index, layer: layerOf(node.id) }] : [],
-      ),
-    }))
+    .map((id) => ({ id, members: byGroup.get(id) ?? [] }))
     .filter(({ members }) => members.length > 0)
   const columnOf = new Map(
     columns.flatMap(({ members }, column) => members.map(({ id }) => [id, column])),
@@ -346,16 +362,14 @@ export function flowGrid(diagram: Diagram, extra: Extra = {}): AutoLayout {
   let rowCount = 0
   for (const [column, { members }] of columns.entries()) {
     const rows: { row: number; layer: number; inRow: typeof members }[] = []
-    const byLayer = members.toSorted(
-      (a, b) => rowOfLayer(a.layer) - rowOfLayer(b.layer) || a.index - b.index,
-    )
+    const byLayer = members.toSorted((a, b) => a.layer - b.layer || a.index - b.index)
     for (const member of byLayer) {
       const { layer } = member
       const open = rows.at(-1)
       if (open?.inRow.length === 1 && open.layer === layer) {
         open.inRow.push(member)
       } else {
-        const row = Math.max((open?.row ?? -1) + 1, rowOfLayer(layer))
+        const row = Math.max((open?.row ?? -1) + 1, layer)
         rows.push({ row, layer, inRow: [member] })
       }
     }
@@ -374,18 +388,11 @@ export function flowGrid(diagram: Diagram, extra: Extra = {}): AutoLayout {
     }
   }
 
-  // A group's box spans its column, and an outer group's also the columns of its groups.
-  const allRows: [number, number] = [0, rowCount - 1]
-  const spans = diagram.groups.flatMap((group): Span[] => {
-    const held = columns.flatMap(({ id }, column) =>
-      inGroup(diagram.groups, id, group) ? [column] : [],
-    )
-    const [first] = held
-    const last = held.at(-1)
-    return first === undefined || last === undefined
-      ? []
-      : [{ id: group.id, parent: group.parent, columns: [first, last], rows: allRows }]
-  })
+  const spans = columnSpans(
+    diagram.groups,
+    columns.map(({ id }) => id),
+    rowCount,
+  )
   const grid = table(
     columns.map(() => columnWidth),
     Array.from({ length: rowCount }, () => nodeSize.height),
@@ -423,8 +430,8 @@ export function flowGrid(diagram: Diagram, extra: Extra = {}): AutoLayout {
 const blockWidth = 3
 
 export function architectureGrid(diagram: Diagram, gap = 48, extra: Extra = {}): AutoLayout {
-  const nodesIn = (group: string | undefined) =>
-    diagram.nodes.filter((node) => node.group === group)
+  const byGroup = Map.groupBy(diagram.nodes, (node) => node.group)
+  const nodesIn = (group: string | undefined) => byGroup.get(group) ?? []
   const bands = [
     {
       id: undefined,
@@ -523,16 +530,11 @@ export function sequenceGrid(diagram: Diagram): AutoLayout {
     return from === undefined || to === undefined ? [] : [{ edge, from, to }]
   })
   const rowCount = 1 + steps.length
-  const spans = diagram.groups.flatMap((group): Span[] => {
-    const held = diagram.nodes.flatMap((node, column) =>
-      inGroup(diagram.groups, node.group, group) ? [column] : [],
-    )
-    const [first] = held
-    const last = held.at(-1)
-    return first === undefined || last === undefined
-      ? []
-      : [{ id: group.id, parent: group.parent, columns: [first, last], rows: [0, rowCount - 1] }]
-  })
+  const spans = columnSpans(
+    diagram.groups,
+    diagram.nodes.map(({ group }) => group),
+    rowCount,
+  )
   const grid = table(
     diagram.nodes.map(() => nodeSize.width),
     [nodeSize.height, ...steps.map(() => stepHeight)],

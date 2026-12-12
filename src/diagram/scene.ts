@@ -2,11 +2,12 @@
 // SVG export and comparisons. A label goes just above a horizontal stretch of its route, beside a
 // vertical one, or further above as a callout, clear of nodes, group headers, arrowheads, other
 // labels and every line but its own. Where a grid has no such place, the grid makes room. That moves
-// nodes, so the canvas only uses a scene while it compares, where nothing is edited.
+// nodes, so the editor only uses scene placement for layered flows without grid channels.
 // Nothing here needs Vue, a DOM or Node, and `labelWidth` measures label text.
 import { compare } from './compare'
 import type { Change, Comparison } from './compare'
-import { labelWidth as estimatedWidth, pairs } from './connections'
+import type { LineIndex, Segment } from './connections'
+import { indexLines, labelWidth as estimatedWidth, pairs } from './connections'
 import { edgeId, kinds } from './format'
 import type { Diagram, DiagramEdge, Kind, Layout, Position } from './format'
 import { groupHeader, nodeSize, trackClearance } from './grid'
@@ -53,7 +54,6 @@ const radius = 8
 const aboveGap = 3
 const besideGap = 8
 const nodeClearance = 4
-const lineClearance = 6
 const labelClearance = 4
 // Callouts step this far from their line, up to `calloutReach` away; a crowded channel grows by
 // `step` at a time, at most `maxGrowth` times.
@@ -137,8 +137,6 @@ export function legendMarks(
   ]
 }
 
-type Segment = [Position, Position]
-
 interface Placement {
   at: Position
   routeY: number
@@ -152,7 +150,7 @@ interface Placement {
 // neighbors in a row.
 interface Room {
   channel: number
-  gap?: number
+  gap?: { index: number; width: number }
 }
 
 const intersects = (a: Box, b: Box) =>
@@ -163,13 +161,6 @@ const widened = (box: Box, by: number): Box => ({
   y: box.y - by,
   width: box.width + 2 * by,
   height: box.height + 2 * by,
-})
-
-const spanOf = ([[x1, y1], [x2, y2]]: Segment): Box => ({
-  x: Math.min(x1, x2),
-  y: Math.min(y1, y2),
-  width: Math.abs(x2 - x1),
-  height: Math.abs(y2 - y1),
 })
 
 const lengthOf = ([[x1, y1], [x2, y2]]: Segment) => Math.abs(x2 - x1) + Math.abs(y2 - y1)
@@ -216,42 +207,16 @@ function stops(low: number, high: number, size: number): number[] {
   ].toSorted((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
 }
 
-// Stretches of a segment no other route runs along, so a label there names a single edge.
-function ownPieces(segment: Segment, others: Segment[]): [number, number][] {
-  const axis = segment[0][1] === segment[1][1] ? 0 : 1
-  const extent = ([a, b]: Segment): [number, number] =>
-    a[axis] < b[axis] ? [a[axis], b[axis]] : [b[axis], a[axis]]
-  const covered = others
-    .filter(([a, b]) => a[1 - axis] === segment[0][1 - axis] && b[1 - axis] === a[1 - axis])
-    .map((other) => extent(other))
-    .toSorted((a, b) => a[0] - b[0])
-  const [low, high] = extent(segment)
-  const pieces: [number, number][] = []
-  let from = low
-  for (const [start, end] of covered) {
-    if (start > from) {
-      pieces.push([from, Math.min(start, high)])
-    }
-    from = Math.max(from, end)
-  }
-  if (from < high) {
-    pieces.push([from, high])
-  }
-  return pieces.filter(([start, end]) => end > start)
-}
-
-// Where a label may go, best first: just above a horizontal stretch of its route, beside a
-// vertical one, then as a callout further above. Below its route only when `below` allows.
-function candidates(
+// Try the closest spots first. Most labels fit on the first stretch, so defer computing
+// callout distances and making boxes for the rest until we need them.
+function* candidates(
   route: Segment[],
-  others: Segment[],
+  ownPieces: LineIndex['ownPieces'],
   width: number,
   obstacles: Box[],
   below: boolean,
-) {
+): Generator<Placement> {
   const segments = route.toSorted((a, b) => lengthOf(b) - lengthOf(a))
-  const horizontal = segments.filter(([[x1, y1], [x2, y2]]) => y1 === y2 && x1 !== x2)
-  const vertical = segments.filter(([[x1, y1], [x2, y2]]) => x1 === x2 && y1 !== y2)
   const place = (anchor: Segment, x: number, y: number, routeY: number): Placement => ({
     at: [x, y],
     routeY,
@@ -259,59 +224,64 @@ function candidates(
     anchor,
   })
   const nearest = aboveGap + labelHeight / 2
-  // Distances of a label's center from its line: next to it, in steps, and just past obstacles.
-  const distances = (line: number, direction: -1 | 1) =>
-    [
-      ...[1, 2, 3, 4].map((count) => nearest + count * step),
-      ...obstacles.map((box) =>
-        direction < 0
-          ? line - (box.y - nodeClearance - labelHeight / 2)
-          : box.y + box.height + nodeClearance + labelHeight / 2 - line,
-      ),
-    ]
-      .filter((distance) => distance > nearest && distance <= calloutReach)
-      .toSorted((a, b) => a - b)
-  const across = (direction: -1 | 1, callouts: boolean) =>
-    horizontal
-      .flatMap((anchor) => {
-        const line = anchor[0][1]
-        const xs = ownPieces(anchor, others).flatMap(([low, high]) => stops(low, high, width))
-        return (callouts ? distances(line, direction) : [nearest]).flatMap((distance) =>
-          xs.map((x) => ({
-            distance,
-            placement: place(anchor, x, line + direction * distance, line),
-          })),
-        )
-      })
-      .toSorted((a, b) => a.distance - b.distance)
-      .map(({ placement }) => placement)
-  const beside = vertical.flatMap((anchor) => {
-    const line = anchor[0][0]
-    const ys = ownPieces(anchor, others).flatMap(([low, high]) => stops(low, high, labelHeight))
-    return ys.flatMap((y) =>
-      [1, -1].map((side) => place(anchor, line + side * (besideGap + width / 2), y, y)),
-    )
-  })
-  const [best, ...rest] = [...across(-1, false), ...beside, ...across(-1, true)]
-  // A route without length still gets its label, at its start.
-  const [x, y] = route[0]?.[0] ?? [0, 0]
-  const preferred: [Placement, ...Placement[]] =
-    best === undefined
-      ? [
-          place(
-            route[0] ?? [
-              [x, y],
-              [x, y],
-            ],
-            x,
-            y,
-            y,
-          ),
-        ]
-      : [best, ...rest]
-  return {
-    preferred,
-    fallback: below ? [...across(1, false), ...across(1, true)] : [],
+  const horizontal: { anchor: Segment; xs: number[] }[] = []
+  for (const anchor of segments) {
+    const [[x, y], [tx, ty]] = anchor
+    if (y === ty && x !== tx) {
+      const xs = ownPieces(route, anchor).flatMap(([low, high]) => stops(low, high, width))
+      if (xs.length > 0) {
+        horizontal.push({ anchor, xs })
+        for (const at of xs) {
+          yield place(anchor, at, y - nearest, y)
+        }
+      }
+    }
+  }
+  let hasSpot = horizontal.length > 0
+  for (const anchor of segments) {
+    const [[x, y], [tx, ty]] = anchor
+    if (x === tx && y !== ty) {
+      for (const [low, high] of ownPieces(route, anchor)) {
+        for (const at of stops(low, high, labelHeight)) {
+          hasSpot = true
+          yield place(anchor, x + besideGap + width / 2, at, at)
+          yield place(anchor, x - besideGap - width / 2, at, at)
+        }
+      }
+    }
+  }
+  if (!hasSpot) {
+    // A route without its own stretch still gets its label, at its start.
+    const start: Position = route[0]?.[0] ?? [0, 0]
+    yield place(route[0] ?? [start, start], start[0], start[1], start[1])
+    return
+  }
+  // Try callouts in order of distance across all stretches, including just past obstacles.
+  for (const direction of below ? [-1, 1] : [-1]) {
+    const options = horizontal.flatMap(({ anchor, xs }) => {
+      const line = anchor[0][1]
+      const distances = new Set([1, 2, 3, 4].map((count) => nearest + count * step))
+      if (direction > 0) {
+        distances.add(nearest)
+      }
+      for (const box of obstacles) {
+        const distance =
+          direction < 0
+            ? line - (box.y - nodeClearance - labelHeight / 2)
+            : box.y + box.height + nodeClearance + labelHeight / 2 - line
+        if (distance > nearest && distance <= calloutReach) {
+          distances.add(distance)
+        }
+      }
+      return [...distances].map((distance) => ({ anchor, xs, line, distance }))
+    })
+    for (const { anchor, xs, line, distance } of options.toSorted(
+      (a, b) => a.distance - b.distance,
+    )) {
+      for (const x of xs) {
+        yield place(anchor, x, line + direction * distance, line)
+      }
+    }
   }
 }
 
@@ -348,8 +318,9 @@ function roomFor(
     }))
     .slice(1, -1)
     .toSorted((a, b) => a.distance - b.distance)[0]
-  return gap && gap.extent[1] - gap.extent[0] < width + 2 * nodeClearance
-    ? { channel, gap: gap.index }
+  const needed = Math.ceil(width + 2 * nodeClearance)
+  return gap && gap.extent[1] - gap.extent[0] < needed
+    ? { channel, gap: { index: gap.index, width: needed } }
     : { channel }
 }
 
@@ -401,11 +372,10 @@ function placeAll(
     return position ? [{ x: position[0], y: position[1], ...nodeSize }] : []
   })
   const headers = auto.groups.map(({ box }) => ({ ...box, height: groupHeader }))
+  const groupBoxes = new Map(auto.groups.map(({ id, box }) => [id, box]))
   const boxOf = (id: string): Box | undefined => {
     const position = auto.positions[id]
-    return position
-      ? { x: position[0], y: position[1], ...nodeSize }
-      : auto.groups.find((group) => group.id === id)?.box
+    return position ? { x: position[0], y: position[1], ...nodeSize } : groupBoxes.get(id)
   }
   const routed = diagram.edges.flatMap((edge) => {
     const source = boxOf(edge.source)
@@ -425,9 +395,10 @@ function placeAll(
       [tx, (sy + ty) / 2],
       [tx, ty],
     ]
-    return [{ id, edge, points, route: pairs(points) }]
+    return [{ id, edge, points, route: sequence ? [] : pairs(points) }]
   })
-  const lines = routed.flatMap(({ route }) => route)
+  const { lines, ownPieces } = indexLines(sequence ? [] : routed.map(({ route }) => route))
+  const obstacles = [...nodeBoxes, ...headers]
   const blocked: Box[] = [
     ...nodeBoxes.map((box) => widened(box, nodeClearance)),
     ...headers,
@@ -443,10 +414,7 @@ function placeAll(
     return (leader ? [placement.box, leader] : [placement.box]).every(
       (part) =>
         !blocked.some((box) => intersects(part, box)) &&
-        !lines.some(
-          (line) =>
-            line !== placement.anchor && intersects(part, widened(spanOf(line), lineClearance)),
-        ),
+        !lines.some((line) => line.segment !== placement.anchor && intersects(part, line.box)),
     )
   }
   const crowded = new Map<string, Room | undefined>()
@@ -473,18 +441,26 @@ function placeAll(
           : [x, y - sequenceLift]
       return { id, edge, points, label: { text, at, width, routeY: at[1] } }
     }
-    const { preferred, fallback } = candidates(
+    let first: Placement | undefined
+    let placement: Placement | undefined
+    for (const candidate of candidates(
       route,
-      lines.filter((line) => !route.includes(line)),
+      ownPieces,
       width,
-      [...nodeBoxes, ...headers],
+      obstacles,
       below === true || below.has(id),
-    )
-    let placement =
-      preferred.find((candidate) => clear(candidate)) ??
-      fallback.find((candidate) => clear(candidate))
+    )) {
+      first ??= candidate
+      if (clear(candidate)) {
+        placement = candidate
+        break
+      }
+    }
     if (!placement) {
-      placement = preferred[0]
+      if (!first) {
+        throw new Error(`edge ${id} has no label position`)
+      }
+      placement = first
       crowded.set(id, auto.channels && roomFor(placement.anchor, width, auto.channels))
     }
     const leader = leaderOf(placement)
@@ -515,20 +491,29 @@ export function scene(
   }
   const extra: { vertical: number[]; horizontal: number[] } = { vertical: [], horizontal: [] }
   const below = new Set<string>()
+  let original: Channel[] | undefined
   for (;;) {
     const laid = layout(extra)
     const auto = laid.steps ? lifted(laid) : laid
     const { edges, crowded } = placeAll(diagram, auto, settings, below)
-    const widening = new Set<number>()
+    original ??= auto.channels?.vertical
+    const widening = new Map<number, number>()
     const growing = new Set<number>()
     for (const [id, room] of crowded) {
       if (!room) {
         continue
       }
       const { channel, gap } = room
-      if (gap !== undefined) {
-        widening.add(gap)
-        continue
+      // Request the missing width in one pass, relative to the original gap. Repeating the
+      // same request cannot help a layout that keeps that gap fixed.
+      const initial = gap && original?.[gap.index]
+      if (gap && initial) {
+        const missing = gap.width - initial.room - 2 * trackClearance
+        const extraWidth = Math.ceil(missing / step) * step
+        if (extraWidth > (extra.vertical[gap.index] ?? 0)) {
+          widening.set(gap.index, Math.max(widening.get(gap.index) ?? 0, extraWidth))
+          continue
+        }
       }
       if (channel === 0) {
         below.add(id)
@@ -544,8 +529,8 @@ export function scene(
         edges: crowded.size === 0 ? edges : placeAll(diagram, auto, settings, true).edges,
       }
     }
-    for (const index of widening) {
-      extra.vertical[index] = (extra.vertical[index] ?? 0) + step
+    for (const [index, width] of widening) {
+      extra.vertical[index] = width
     }
     for (const index of growing) {
       extra.horizontal[index] = (extra.horizontal[index] ?? 0) + step

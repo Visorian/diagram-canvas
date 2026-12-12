@@ -42,6 +42,8 @@ function singleFile(): Plugin {
 
 // `--mode viewer` builds the read-only viewer; `--mode vapor` compiles SFCs in Vapor mode.
 export default defineConfig(({ mode }) => ({
+  // All components use script setup, so omit Vue's Options API runtime.
+  define: { __VUE_OPTIONS_API__: false },
   plugins: [
     unoCSS(),
     vue({ features: { vapor: mode === 'vapor' } }),

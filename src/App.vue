@@ -28,7 +28,7 @@ import type {
   Version,
   VersionFiles,
 } from './diagram/format'
-import { autoLayout, groupBoxes, nodeSize } from './diagram/layout'
+import { autoLayout, groupBoxes, nodeSize, parallelOffsets } from './diagram/layout'
 import type { AutoLayout } from './diagram/layout'
 import { parseNotes } from './diagram/notes'
 import type { Note } from './diagram/notes'
@@ -287,13 +287,22 @@ const structure = computed(() =>
 function layOut(graph: Diagram) {
   const plain = autoLayout(graph)
   const reserved = comparison.value?.reserved
-  if (!reserved || !plain.channels) {
+  // Parallel steps in a layered flow also need separate labels. With no grid channels,
+  // the scene only places labels and leaves the nodes where they are.
+  const parallel =
+    !plain.channels && !plain.steps && graph.edges.some((edge) => edge.ordinal !== undefined)
+  if (!parallel && (!reserved || !plain.channels)) {
     return plain
   }
-  const laid = scene(graph, (extra) => autoLayout(graph, extra), {
-    reserved,
-    labelLimit: Number.POSITIVE_INFINITY,
-  })
+  const laid = scene(
+    graph,
+    (extra) =>
+      extra.horizontal?.length || extra.vertical?.length ? autoLayout(graph, extra) : plain,
+    {
+      reserved,
+      labelLimit: Number.POSITIVE_INFINITY,
+    },
+  )
   const connections = { ...laid.layout.connections }
   const leaders: Record<string, number> = {}
   for (const { id, label } of laid.edges) {
@@ -390,7 +399,8 @@ const resolvedQuestions = computed(() =>
 const diagramNotes = computed(() =>
   notes.value.filter((note) => note.target === undefined && note.kind === 'note'),
 )
-const notesFor = (target: string) => notes.value.filter((note) => note.target === target)
+const byTarget = computed(() => Map.groupBy(notes.value, (note) => note.target))
+const notesFor = (target: string) => byTarget.value.get(target) ?? []
 const questionsFor = (target: string, done: boolean) =>
   notesFor(target).filter(
     (note) => note.kind === 'question' && note.done === done && matchesTag(note),
@@ -489,8 +499,8 @@ const positionOf = (id: string): Position => pins.value[id] ?? auto.value?.posit
 // Groups are boxes behind the nodes, outer ones behind the groups they hold, and a sequence's
 // timelines run behind the edges; both let clicks through to the pane. Their ids can't clash with
 // node ids, which have no colon.
-const flowId = (id: string) =>
-  laidOut.value.groups.some((group) => group.id === id) ? `group:${id}` : id
+const groupIds = computed(() => new Set(laidOut.value.groups.map((group) => group.id)))
+const flowId = (id: string) => (groupIds.value.has(id) ? `group:${id}` : id)
 const nodes = computed<CanvasNode[]>(() => [
   ...groups.value.map(({ id, box }) => {
     const group = shown.value.groups.find((candidate) => candidate.id === id)
@@ -591,12 +601,7 @@ function markerColor(edge: DiagramEdge, change: Change | undefined) {
 // Edges to a group that has no box in this layout have nothing to attach to.
 const drawnIds = computed(() => new Set(nodes.value.map((node) => node.id)))
 // Where the layout drew no connection, parallel edges are shifted apart.
-const parallelOffset = (edge: DiagramEdge) => {
-  const count = shown.value.edges.filter(
-    ({ source, target }) => source === edge.source && target === edge.target,
-  ).length
-  return ((edge.ordinal ?? 1) - 1 - (count - 1) / 2) * 16
-}
+const offsets = computed(() => parallelOffsets(laidOut.value.edges, 16))
 const edges = computed<FlowEdge<EdgeData>[]>(() =>
   shown.value.edges.flatMap((edge) => {
     const [source, target] = [flowId(edge.source), flowId(edge.target)]
@@ -615,7 +620,7 @@ const edges = computed<FlowEdge<EdgeData>[]>(() =>
         connection: auto.value?.connections[id],
         leader: auto.value?.leaders?.[id],
         step: auto.value?.steps?.[id],
-        offset: parallelOffset(edge),
+        offset: offsets.value.get(id),
       },
       // Animated edges have flowing dashes, styled in style.css, like the changes.
       animated: edge.animated === true,

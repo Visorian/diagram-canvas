@@ -71,33 +71,22 @@ const lineClearance = 6
 const cornerOf = ({ box: { x, y } }: Terminal): Position => [x, y]
 
 export function gridConnections(edges: DiagramEdge[], grid: Grid): Record<string, Connection> {
-  const loops = edges.flatMap((edge) => {
-    const terminal = edge.source === edge.target ? grid.terminals.get(edge.source) : undefined
-    return terminal === undefined ? [] : [{ edge, terminal }]
-  })
   const blocked = ({ points }: { points: Position[] }) => crossesNode(points, grid.obstacles)
   let drawn = drawAll(edges, grid, new Set())
   // Spread ports can bring a straight leg too close to a node; those connections take a channel.
   const retry = drawn.filter((connection) => blocked(connection)).map(({ id }) => id)
   if (retry.length > 0) {
     drawn = drawAll(edges, grid, new Set(retry))
+    // What still meets a node is left to the canvas.
+    drawn = drawn.filter((connection) => !blocked(connection))
   }
-  // What still meets a node is left to the canvas.
-  drawn = drawn.filter((connection) => !blocked(connection))
   const connections: Record<string, Connection> = Object.fromEntries(
     placeLabels(drawn, grid).map(({ id, from, to, points, label }) => [
       id,
       { points, label, source: cornerOf(from), target: cornerOf(to) },
     ]),
   )
-  // A loop goes out on the side facing a channel: the left one of two nodes in a row turns left.
-  for (const { edge, terminal } of loops) {
-    connections[edgeId(edge)] = {
-      ...loop(terminal.box, terminal.slot === 'left' ? 'left' : 'right', edge.label),
-      source: cornerOf(terminal),
-      target: cornerOf(terminal),
-    }
-  }
+  addLoops(connections, edges, (id) => grid.terminals.get(id))
   return connections
 }
 
@@ -110,23 +99,45 @@ export const labelWidth = (label: string): number =>
 
 type Drawing = Pick<Connection, 'points' | 'label'>
 
-const loopAt = (x: number, out: number, y: number, labelX: number): Drawing => ({
+const loopAt = (x: number, out: number, y: number, labelX: number, span = loopSpan): Drawing => ({
   points: [
-    [x, y - loopSpan / 2],
-    [out, y - loopSpan / 2],
-    [out, y + loopSpan / 2],
-    [x, y + loopSpan / 2],
+    [x, y - span / 2],
+    [out, y - span / 2],
+    [out, y + span / 2],
+    [x, y + span / 2],
   ],
   label: [Math.round(labelX), y],
 })
 
-// A loop leaves the side of a box and comes back to it a little lower, with its label beside it.
-export function loop(box: Box, side: 'left' | 'right', label: string): Drawing {
-  const x = side === 'right' ? box.x + box.width : box.x
-  const out = side === 'right' ? x + loopReach : x - loopReach
-  const y = Math.round(box.y + box.height / 2)
-  const beside = out + Math.sign(out - x) * (6 + labelWidth(label) / 2)
-  return loopAt(x, out, y, beside)
+// A loop turns on the side facing the channel. Parallel loops divide that side into
+// separate turns, leaving four pixels at each corner.
+export function addLoops(
+  connections: Record<string, Connection>,
+  edges: DiagramEdge[],
+  terminalOf: (id: string) => Pick<Terminal, 'box' | 'slot'> | undefined,
+): void {
+  const loops = edges.filter((edge) => edge.source === edge.target)
+  for (const [id, group] of Map.groupBy(loops, (edge) => edge.source)) {
+    const terminal = terminalOf(id)
+    if (!terminal) {
+      continue
+    }
+    const { box, slot } = terminal
+    const direction = slot === 'left' ? -1 : 1
+    const x = slot === 'left' ? box.x : box.x + box.width
+    const out = x + direction * loopReach
+    const pitch = Math.min(loopSpan + 4, (box.height - 8) / group.length)
+    const span = Math.min(loopSpan, pitch * 0.8)
+    for (const [index, edge] of group.entries()) {
+      const y = box.y + box.height / 2 + (index - (group.length - 1) / 2) * pitch
+      const beside = out + direction * (6 + labelWidth(edge.label) / 2)
+      connections[edgeId(edge)] = {
+        ...loopAt(x, out, y, beside, group.length === 1 ? loopSpan : span),
+        source: [box.x, box.y],
+        target: [box.x, box.y],
+      }
+    }
+  }
 }
 
 // A step of a sequence: straight across its row at `y` from the source's column to the target's,
@@ -210,34 +221,10 @@ function planPath(edge: DiagramEdge, grid: Grid, viaChannel: boolean): Path | un
     bends: Path['bends'],
     targetToward: Path['targetToward'] = ([x]) => x,
   ): Path => ({ edge, id, from, to, sourceSide, targetSide, bends, targetToward })
-  // A vertical leg at `x` between two heights that keeps clear of every node.
-  // Headers of groups the path neither starts nor ends in, which a leg shouldn't cross.
-  const holds = (group: string, box: Box) => {
-    const outer = grid.terminals.get(group)?.box
-    return outer !== undefined && encloses(outer, box)
-  }
-  const blockers = [
-    ...grid.obstacles,
-    ...[...grid.headers]
-      .filter(([group]) => !holds(group, from.box) && !holds(group, to.box))
-      .map(([, header]) => header),
-  ]
-  const passes = (x: number, top: number, bottom: number) =>
-    blockers.every(
-      (box) =>
-        bottomOf(box) <= top ||
-        box.y >= bottom ||
-        x <= box.x - passClearance ||
-        x >= box.x + box.width + passClearance,
-    )
   const inLine = Math.min(
     Math.max(fromX, to.box.x + portInset),
     to.box.x + to.box.width - portInset,
   )
-  const byDetour = grid.vertical
-    .map(({ at }, index) => ({ at, index, detour: Math.abs(at - fromX) + Math.abs(at - toX) }))
-    .toSorted((a, b) => a.detour - b.detour)
-
   // Past the rows in between: straight down (or up) from the source or into the target where
   // nothing is in the way, else through the vertical channel with the shortest detour that is.
   const across = (
@@ -250,13 +237,36 @@ function planPath(edge: DiagramEdge, grid: Grid, viaChannel: boolean): Path | un
     if (leaving === entering) {
       return path(sourceSide, targetSide, [{ horizontal: entering }, { target: true }])
     }
-    if (!viaChannel && passes(fromX, top, bottom)) {
+    // A vertical leg must clear nodes and the headers of unrelated groups.
+    const holds = (group: string, box: Box) => {
+      const outer = grid.terminals.get(group)?.box
+      return outer !== undefined && encloses(outer, box)
+    }
+    const blockers = [
+      ...grid.obstacles,
+      ...[...grid.headers]
+        .filter(([group]) => !holds(group, from.box) && !holds(group, to.box))
+        .map(([, header]) => header),
+    ]
+    const passes = (x: number) =>
+      blockers.every(
+        (box) =>
+          bottomOf(box) <= top ||
+          box.y >= bottom ||
+          x <= box.x - passClearance ||
+          x >= box.x + box.width + passClearance,
+      )
+    if (!viaChannel && passes(fromX)) {
       return path(sourceSide, targetSide, [{ horizontal: entering }, { target: true }])
     }
-    if (!viaChannel && passes(inLine, top, bottom)) {
+    if (!viaChannel && passes(inLine)) {
       return path(sourceSide, targetSide, [{ horizontal: leaving }, { target: true }])
     }
-    const detour = byDetour.find((candidate) => passes(candidate.at, top, bottom)) ?? byDetour[0]
+    const byDetour = grid.vertical
+      .map(({ at }, index) => ({ at, index, detour: Math.abs(at - fromX) + Math.abs(at - toX) }))
+      .toSorted((a, b) => a.detour - b.detour)
+
+    const detour = byDetour.find((candidate) => passes(candidate.at)) ?? byDetour[0]
     if (detour === undefined) {
       throw new Error('a grid has vertical channels')
     }
@@ -458,7 +468,8 @@ function spreadPorts(demands: PortDemand[]): (slot: string) => number {
     let next: number | undefined
     for (const { slot, position } of forward.toReversed()) {
       next = next === undefined ? Math.min(position, high) : Math.min(position, next - spacing)
-      positions.set(slot, Math.round(next))
+      // Keep subpixel spacing on crowded sides so rounding cannot merge two ports.
+      positions.set(slot, spacing > 0 && spacing < 1 ? next : Math.round(next))
     }
   }
   return (slot) => {
@@ -537,7 +548,8 @@ function assignTracks(routes: Route[], centers: (route: Route) => Position[], gr
     const count = ends.length
     const pitch = count > 1 ? Math.min(trackPitch, Math.max(0, room) / (count - 1)) : 0
     for (const [key, track] of trackOf) {
-      tracks.set(key, Math.round(at + (track - (count - 1) / 2) * pitch))
+      const coordinate = at + (track - (count - 1) / 2) * pitch
+      tracks.set(key, pitch < 1 ? coordinate : Math.round(coordinate))
     }
   }
   return tracks
@@ -569,34 +581,75 @@ function crossesNode(points: Position[], obstacles: Box[]) {
   })
 }
 
-interface Segment {
-  id: string
-  from: Position
-  to: Position
+export type Segment = [Position, Position]
+
+export interface LineIndex {
+  lines: { route: Segment[]; segment: Segment; box: Box }[]
+  ownPieces: (route: Segment[], segment: Segment) => [number, number][]
 }
 
-// The coordinate that changes along a segment: y for a vertical one, x for a horizontal one.
-const axisOf = ({ from, to }: Segment) => (from[0] === to[0] ? 1 : 0)
-
-function extent(segment: Segment, axis: 0 | 1): [number, number] {
-  const [a, b] = [segment.from[axis], segment.to[axis]]
-  return a < b ? [a, b] : [b, a]
+interface Span {
+  route: Segment[]
+  low: number
+  high: number
 }
 
-// Parts of `[low, high]` outside all of `covered`.
-function uncovered([low, high]: [number, number], covered: [number, number][]) {
-  const pieces: [number, number][] = []
-  let from = low
-  for (const [start, end] of covered.toSorted((a, b) => a[0] - b[0])) {
-    if (start > from) {
-      pieces.push([from, Math.min(start, high)])
+// Only segments on the same line can share a stretch. Index them once for the whole drawing,
+// along with the clearance both label placers leave around each line.
+export function indexLines(routes: Segment[][]): LineIndex {
+  const horizontal = new Map<number, Span[]>()
+  const vertical = new Map<number, Span[]>()
+  const lines = routes.flatMap((route) =>
+    route.map((segment) => {
+      const [[x, y], [tx, ty]] = segment
+      const flat = y === ty
+      const axis = flat ? horizontal : vertical
+      const at = flat ? y : x
+      const spans = axis.get(at) ?? []
+      const left = Math.min(x, tx)
+      const top = Math.min(y, ty)
+      spans.push({ route, low: flat ? left : top, high: flat ? Math.max(x, tx) : Math.max(y, ty) })
+      axis.set(at, spans)
+      return {
+        route,
+        segment,
+        box: {
+          x: left - lineClearance,
+          y: top - lineClearance,
+          width: Math.abs(tx - x) + 2 * lineClearance,
+          height: Math.abs(ty - y) + 2 * lineClearance,
+        },
+      }
+    }),
+  )
+  for (const spans of [...horizontal.values(), ...vertical.values()]) {
+    spans.sort((a, b) => a.low - b.low)
+  }
+  // Stretches no other route runs along, so a label there names a single edge.
+  function ownPieces(route: Segment[], [[x, y], [tx, ty]]: Segment) {
+    const flat = y === ty
+    const spans = flat ? horizontal.get(y) : vertical.get(x)
+    let from = flat ? Math.min(x, tx) : Math.min(y, ty)
+    const end = flat ? Math.max(x, tx) : Math.max(y, ty)
+    const pieces: [number, number][] = []
+    for (const span of spans ?? []) {
+      if (span.low >= end || from >= end) {
+        break
+      }
+      if (span.route === route || span.high <= from) {
+        continue
+      }
+      if (span.low > from) {
+        pieces.push([from, span.low])
+      }
+      from = span.high
     }
-    from = Math.max(from, end)
+    if (from < end) {
+      pieces.push([from, end])
+    }
+    return pieces
   }
-  if (from < high) {
-    pieces.push([from, high])
-  }
-  return pieces.filter(([start, end]) => end - start > 1)
+  return { lines, ownPieces }
 }
 
 const intersects = (a: Box, b: Box) =>
@@ -609,9 +662,8 @@ function placeLabels<T extends { id: string; edge: DiagramEdge; points: Position
   drawn: T[],
   grid: Grid,
 ): (T & { label: Position })[] {
-  const segments = drawn.flatMap(({ id, points }) =>
-    pairs(points).map(([from, to]): Segment => ({ id, from, to })),
-  )
+  const routes = drawn.map(({ points }) => pairs(points))
+  const { lines, ownPieces } = indexLines(routes)
   const taken = [
     ...grid.obstacles.map((box) => ({
       x: box.x - 4,
@@ -621,70 +673,60 @@ function placeLabels<T extends { id: string; edge: DiagramEdge; points: Position
     })),
     ...grid.headers.values(),
   ]
-  // Other connections' segments, widened to where clicking a label would hit them instead.
-  const lines = (id: string) =>
-    segments
-      .filter((segment) => segment.id !== id)
-      .map(({ from, to }) => ({
-        x: Math.min(from[0], to[0]) - lineClearance,
-        y: Math.min(from[1], to[1]) - lineClearance,
-        width: Math.abs(to[0] - from[0]) + 2 * lineClearance,
-        height: Math.abs(to[1] - from[1]) + 2 * lineClearance,
-      }))
-  const labeled: (T & { label: Position })[] = []
-  for (const connection of drawn) {
+  return drawn.map((connection, index) => {
     const { id, edge } = connection
     const width = labelWidth(edge.label)
-    const around = ([x, y]: Position): Box => ({
-      x: x - width / 2,
-      y: y - labelHeight / 2,
-      width,
-      height: labelHeight,
-    })
-    const candidates = segments
-      .filter((segment) => segment.id === id)
+    const route = routes[index] ?? []
+    const candidates = route
       .flatMap((segment) => {
-        const axis = axisOf(segment)
-        const cross = axis === 1 ? 0 : 1
-        const line = segment.from[cross]
-        const at = (value: number): Position =>
-          axis === 1 ? [line, Math.round(value)] : [Math.round(value), line]
-        const covered = segments
-          .filter(
-            (other) => other.id !== id && axisOf(other) === axis && other.from[cross] === line,
-          )
-          .map((other) => extent(other, axis))
-        const room = axis === 1 ? labelHeight + 16 : width + 8
-        const whole = extent(segment, axis)
-        return [
-          ...uncovered(whole, covered).map((piece) => ({ piece, own: true })),
-          { piece: whole, own: false },
-        ].map(({ piece: [start, end], own }) => ({
-          middle: at((start + end) / 2),
-          own,
-          fits: end - start >= room,
-          length: end - start,
-        }))
+        const [[x, y], [tx, ty]] = segment
+        const flat = y === ty
+        const room = flat ? width + 8 : labelHeight + 16
+        const candidate = (start: number, end: number, own: boolean) => {
+          const at = Math.round((start + end) / 2)
+          const middle: Position = flat ? [at, y] : [x, at]
+          return {
+            middle,
+            box: {
+              x: middle[0] - width / 2,
+              y: middle[1] - labelHeight / 2,
+              width,
+              height: labelHeight,
+            },
+            own,
+            fits: end - start >= room,
+            length: end - start,
+          }
+        }
+        const low = flat ? Math.min(x, tx) : Math.min(y, ty)
+        const high = flat ? Math.max(x, tx) : Math.max(y, ty)
+        const options = ownPieces(route, segment)
+          .filter(([start, end]) => end - start > 1)
+          .map(([start, end]) => candidate(start, end, true))
+        if (options[0]?.length !== high - low) {
+          options.push(candidate(low, high, false))
+        }
+        return options
       })
       .toSorted(
         (a, b) =>
           Number(b.own) - Number(a.own) || Number(b.fits) - Number(a.fits) || b.length - a.length,
       )
-    const free = candidates.filter(
-      ({ middle }) => !taken.some((box) => intersects(box, around(middle))),
-    )
-    const apart = free.find(
-      ({ middle }) => !lines(id).some((box) => intersects(box, around(middle))),
-    )
-    const best = apart ?? free[0] ?? candidates[0]
+    let free: (typeof candidates)[number] | undefined
+    const apart = candidates.find((candidate) => {
+      if (taken.some((box) => intersects(box, candidate.box))) {
+        return false
+      }
+      free ??= candidate
+      return !lines.some((line) => line.route !== route && intersects(line.box, candidate.box))
+    })
+    const best = apart ?? free ?? candidates[0]
     if (best === undefined) {
       throw new Error(`connection ${id} has no segment for its label`)
     }
-    const label = best.middle
-    labeled.push({ ...connection, label })
-    taken.push(around(label))
-  }
-  return labeled
+    taken.push(best.box)
+    return { ...connection, label: best.middle }
+  })
 }
 
 // Drops repeated points and points that don't change the direction, so only real bends are drawn.
