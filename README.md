@@ -1,7 +1,7 @@
 # Diagram canvas skill
 
-[![Latest release](https://img.shields.io/github/v/release/Visorian/diagram-canvas-skill?label=version)](https://github.com/Visorian/diagram-canvas-skill/releases/latest)
-[![Size of canvas.js](https://img.shields.io/github/size/Visorian/diagram-canvas-skill/skills/diagram-canvas/canvas.js?label=canvas.js)](skills/diagram-canvas/canvas.js)
+[![Latest release](https://img.shields.io/github/v/release/Visorian/diagram-canvas?label=version)](https://github.com/Visorian/diagram-canvas/releases/latest)
+[![Size of canvas.js](https://img.shields.io/github/size/Visorian/diagram-canvas/skills/diagram-canvas/canvas.js?label=canvas.js)](skills/diagram-canvas/canvas.js)
 
 An agent skill for drawing architecture and workflow diagrams together with a coding agent. The
 diagram lives in plain text files in your project. You look at it and edit it on a canvas in the
@@ -18,13 +18,13 @@ answer on the canvas.
 Install it for your agents with the [skills](https://skills.sh) CLI:
 
 ```sh
-npx skills add Visorian/diagram-canvas-skill
+npx skills add Visorian/diagram-canvas
 ```
 
 Or download it from the latest release into your skills folder:
 
 ```sh
-curl -fsSLO https://github.com/Visorian/diagram-canvas-skill/releases/latest/download/diagram-canvas.zip
+curl -fsSLO https://github.com/Visorian/diagram-canvas/releases/latest/download/diagram-canvas.zip
 unzip -o diagram-canvas.zip -d ~/.claude/skills/ && rm diagram-canvas.zip
 ```
 
@@ -96,16 +96,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Exports diagrams/ and uploads the page; pin a release tag to control updates.
-      - uses: Visorian/diagram-canvas-skill@main
+      - uses: Visorian/diagram-canvas@main
       - id: deploy
         uses: actions/deploy-pages@v5
 ```
 
 Link to a single diagram with `?diagram=<name>`, like this repo's
-[example](https://visorian.github.io/diagram-canvas-skill/?diagram=platform), and to a comparison
+[example](https://visorian.github.io/diagram-canvas/?diagram=platform), and to a comparison
 with `&compare=<other>`, like two plans for a
-[checkout workflow](https://visorian.github.io/diagram-canvas-skill/?diagram=checkout-plan-b&compare=checkout-plan-a)
-and a [hosting architecture](https://visorian.github.io/diagram-canvas-skill/?diagram=hosting-plan-b&compare=hosting-plan-a).
+[checkout workflow](https://visorian.github.io/diagram-canvas/?diagram=checkout-plan-b&compare=checkout-plan-a)
+and a [hosting architecture](https://visorian.github.io/diagram-canvas/?diagram=hosting-plan-b&compare=hosting-plan-a).
 
 The online viewer is only available when GitHub Pages is enabled and the repository is public, or on
 GitHub Enterprise Cloud. There, a private or internal repository can publish the site privately, so

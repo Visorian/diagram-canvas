@@ -47,7 +47,7 @@ const groupLabelClipPattern = /clip-path="url\(#group-label-area\)"/u
 const nodeTitlePattern = /<title>A<\/title>/u
 
 test('embeds the diagrams so that no diagram text can break out of the page', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-export-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-export-'))
   try {
     await writeFile(join(dir, 'shop.txt'), 'orders: Orders\n')
     await writeFile(join(dir, 'shop.notes.md'), '- @orders Ends with </script><b>bold</b>\n')
@@ -78,7 +78,7 @@ test('embeds the diagrams so that no diagram text can break out of the page', as
 })
 
 test('exports an animated SVG comparison with escaped text and stationary removed edges', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-svg-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-svg-'))
   try {
     await writeFile(
       join(dir, 'before.txt'),
@@ -143,7 +143,7 @@ test('exports an animated SVG comparison with escaped text and stationary remove
 })
 
 test('exports the single diagram and refuses invalid models', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-svg-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-svg-'))
   try {
     await writeFile(join(dir, 'only.txt'), 'a: A\nb: B\na => b: calls\n')
     await writeFile(
@@ -165,7 +165,7 @@ test('exports the single diagram and refuses invalid models', async () => {
 })
 
 test('exports architecture diagrams containing only groups and their connections', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-svg-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-svg-'))
   try {
     await writeFile(
       join(dir, 'only.txt'),
@@ -182,7 +182,7 @@ test('exports architecture diagrams containing only groups and their connections
 })
 
 test('keeps connection labels clear of nodes and retains full clipped titles', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-svg-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-svg-'))
   try {
     const label = 'A very long component name that must stay inside its card'
     await writeFile(
@@ -228,7 +228,7 @@ test('keeps connection labels clear of nodes and retains full clipped titles', a
 })
 
 test('skips connections to empty groups as the canvas does', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-svg-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-svg-'))
   try {
     await writeFile(join(dir, 'only.txt'), '[empty]\n[full]\na: A\na => empty\n')
     const svg = await exportSvg(dir)

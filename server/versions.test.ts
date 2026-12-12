@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { isRef, listVersions, readVersion } from './versions.ts'
 
 test("lists a diagram's versions from git and reads one", async () => {
-  const root = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-versions-'))
+  const root = await mkdtemp(join(tmpdir(), 'diagram-canvas-versions-'))
   const dir = join(root, 'diagrams')
   // A repository of its own, apart from the user's git configuration.
   const env = {
