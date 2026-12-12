@@ -67,7 +67,7 @@ jobs:
           set -euo pipefail
           archive="$PWD/dist/diagram-canvas-$RELEASE_TAG.zip"
           test "$(unzip -Z1 "$archive")" = $'diagram-canvas/SKILL.md\ndiagram-canvas/canvas.js'
-          bundle_dir=$(mktemp -d -p /tmp diagram-canvas-skill-release-check.XXXXXX)
+          bundle_dir=$(mktemp -d -p /tmp diagram-canvas-release-check.XXXXXX)
           unzip -q "$archive" -d "$bundle_dir"
           node "$bundle_dir/diagram-canvas/canvas.js" status diagrams
       - name: Upload release asset

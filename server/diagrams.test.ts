@@ -16,7 +16,7 @@ const handoff = (text?: string) => JSON.stringify([{ type: 'handoff', text }])
 
 // Serves `shop` from a fresh folder the way canvas.js does.
 async function withCanvas(run: (dir: string, port: number) => Promise<void>) {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-server-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-server-'))
   const service = createDiagramsService(dir, ['canvas.example.ts.net'])
   const server = createServer((incoming, response) => {
     void service.api(incoming, response, incoming.url?.slice('/__diagrams'.length) ?? '/')

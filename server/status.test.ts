@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { diagramStatus } from './status.ts'
 
 async function withDir(run: (dir: string) => Promise<void>) {
-  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-skill-status-'))
+  const dir = await mkdtemp(join(tmpdir(), 'diagram-canvas-status-'))
   try {
     await run(dir)
   } finally {
