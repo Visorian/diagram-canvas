@@ -27,7 +27,7 @@ const hostName = (host: string): string | undefined => {
 // Like Vite's `server.allowedHosts`: loopback names and IP addresses always pass, since DNS rebinding
 // needs a domain, and `.example.com` also allows its subdomains. Requests sent by a page must come
 // from the canvas itself or an allowed host behind a proxy, so other sites can't use the canvas.
-export function isAllowedRequest(
+function isAllowedRequest(
   request: IncomingMessage,
   allowedHosts: readonly string[] | true,
 ): boolean {

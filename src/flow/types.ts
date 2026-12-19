@@ -70,7 +70,7 @@ export type EdgeRouter<N extends FlowNode, E extends FlowEdge> = (
   nodes: readonly N[],
 ) => EdgeRoute
 
-export interface FitOptions {
+interface FitOptions {
   // The nodes to fit; all by default.
   ids?: string[]
   // Room around the nodes, as a share of their size.
