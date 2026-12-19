@@ -15,8 +15,8 @@ import type { Note, NoteOp } from './notes.ts'
 export const kinds = ['service', 'db', 'queue', 'ext', 'ui'] as const
 export type Kind = (typeof kinds)[number]
 
-export const layoutKinds = ['flow', 'architecture', 'sequence'] as const
-export type LayoutKind = (typeof layoutKinds)[number]
+const layoutKinds = ['flow', 'architecture', 'sequence'] as const
+type LayoutKind = (typeof layoutKinds)[number]
 
 export interface DiagramNode {
   id: string
@@ -90,7 +90,7 @@ export interface DiagramFiles extends DiagramState {
 }
 
 // A diagram is stored as `<name><suffix>` files; only the model is required.
-export const partSuffixes = ['.txt', '.layout.json', '.notes.md', '.marks', '.handoff'] as const
+const partSuffixes = ['.txt', '.layout.json', '.notes.md', '.marks', '.handoff'] as const
 export type PartSuffix = (typeof partSuffixes)[number]
 export const partPattern = /^([\w-]+)(\.txt|\.layout\.json|\.notes\.md|\.marks|\.handoff)$/u
 
@@ -153,7 +153,7 @@ export const edgeStatement = ({ source, target, label, animated }: DiagramEdge):
 
 const kindNames: readonly string[] = kinds
 
-export function isKind(value: string): value is Kind {
+function isKind(value: string): value is Kind {
   return kindNames.includes(value)
 }
 
@@ -353,7 +353,7 @@ const isText = (value: unknown) => typeof value === 'string' && !lineBreak.test(
 const isPosition = (value: unknown): value is Position =>
   Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === 'number')
 
-export const isLayout = (value: unknown): value is Layout =>
+const isLayout = (value: unknown): value is Layout =>
   isRecord(value) && Object.values(value).every((position) => isPosition(position))
 
 export function toDiagramFiles(
